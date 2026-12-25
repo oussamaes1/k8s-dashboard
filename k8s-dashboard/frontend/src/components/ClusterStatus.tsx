@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import axios from 'axios'
+import api from '../services/api'
 import { CheckCircle, AlertCircle, Server } from 'lucide-react'
 import { useClusterStore } from '../store'
 import { useEffect } from 'react'
 
 interface ClusterInfo {
-  kubernetes_version: string
-  platform: string
+  kubernetes_version: string | null
+  platform: string | null
+  error?: string
   connected: boolean
   demo_mode?: boolean
   timestamp: string
@@ -17,7 +18,7 @@ export default function ClusterStatus() {
   
   const { data: info } = useQuery({
     queryKey: ['cluster-info'],
-    queryFn: () => axios.get('/api/v1/cluster/info').then(res => res.data as ClusterInfo),
+    queryFn: () => api.get('/cluster/info').then(res => res.data as ClusterInfo),
     refetchInterval: 30000,
     retry: 1,
   })
@@ -25,7 +26,7 @@ export default function ClusterStatus() {
   useEffect(() => {
     if (info) {
       setConnected(info.connected)
-      setDemoMode(!info.connected || info.demo_mode === true)
+      setDemoMode(info.demo_mode === true)
     }
   }, [info, setConnected, setDemoMode])
 
@@ -56,12 +57,12 @@ export default function ClusterStatus() {
           ) : (
             <>
               <AlertCircle className="w-4 h-4 text-yellow-500" />
-              <span className="text-xs text-yellow-500 font-medium">Demo Mode</span>
+              <span className="text-xs text-yellow-500 font-medium">{info.demo_mode ? 'Demo Mode' : 'No cluster connected'}</span>
             </>
           )}
         </div>
         <span className="text-xs text-gray-400 border-l border-gray-600 pl-3">
-          {info.kubernetes_version}
+          {info.kubernetes_version || info.error}
         </span>
       </div>
       {info.demo_mode && (

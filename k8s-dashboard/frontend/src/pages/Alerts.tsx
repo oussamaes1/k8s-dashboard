@@ -26,7 +26,7 @@ export default function Alerts() {
   })
 
   const acknowledgeMutation = useMutation({
-    mutationFn: (alertId: string) => alertsApi.acknowledge(alertId, 'admin'),
+    mutationFn: (alertId: string) => alertsApi.acknowledge(alertId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alerts'] }),
   })
 

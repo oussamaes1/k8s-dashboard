@@ -19,7 +19,7 @@ export default function Logs() {
     queryKey: ['logs-search', searchQuery, selectedNamespace, severity],
     queryFn: () => searchQuery
       ? logsApi.search(searchQuery, selectedNamespace || undefined, severity || undefined, 100).then(res => res.data)
-      : logsApi.getAggregated(selectedNamespace || undefined, 60).then(res => res.data),
+      : logsApi.getAggregated(selectedNamespace || undefined, 60, severity || undefined).then(res => res.data),
     refetchInterval: 30000,
   })
 
@@ -65,7 +65,7 @@ export default function Logs() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-3xl font-bold text-white tracking-tight">{stats?.stats?.total_entries?.toLocaleString() || 0}</p>
-              <p className="text-slate-400 text-sm mt-1 font-medium">Total Entries</p>
+              <p className="text-slate-400 text-sm mt-1 font-medium">Lines (last hour)</p>
             </div>
             <div className="w-10 h-10 rounded-xl bg-slate-600/30 flex items-center justify-center">
               <Filter size={18} className="text-slate-300" />

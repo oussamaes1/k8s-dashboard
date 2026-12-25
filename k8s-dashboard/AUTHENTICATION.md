@@ -1,5 +1,7 @@
 # K8s Dashboard - User & Admin Authentication System
 
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 ## 🎯 Overview
 
 This K8s Dashboard now features a complete **Role-Based Access Control (RBAC)** system with separate interfaces for **Admin** and **User** roles.
@@ -55,7 +57,7 @@ npm run dev
 
 ### Admin Account
 - **Username:** `admin`
-- **Password:** `admin123`
+- Password: set by `ADMIN_PASSWORD`, or printed once in the backend log
 - **Access:** Full system access + user management
 
 ### Regular User Accounts
@@ -160,7 +162,7 @@ Login and receive JWT token
 ```json
 {
   "username": "admin",
-  "password": "admin123"
+  "password": "<your password>"
 }
 ```
 

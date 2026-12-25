@@ -1,14 +1,16 @@
 """
 Middleware for user context and cluster isolation
 """
-from typing import Optional, Callable
+from typing import Callable
 from fastapi import Request, HTTPException, status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 import logging
 
 from app.services.cluster_manager import cluster_manager
-from app.database import SessionLocal
+from app.config import settings
+from app.database import SessionLocal, User
+from app.services.kubernetes_service import ClusterUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -128,69 +130,29 @@ def get_user_k8s_service(request: Request, cluster_id: int, user_id: int):
 
 def resolve_user_k8s_service(request: Request, user_id: int):
     """
-    Resolve KubernetesService for the current user.
+    Pick the cluster for this request:
 
-    Resolution order:
-    1. Explicit cluster_id from request state (usually from query param middleware parsing)
-    2. First active cluster owned by the user
-    3. Global app-level Kubernetes service (demo/fallback for users without clusters)
-
-    Args:
-        request: FastAPI request
-        user_id: Authenticated user ID
-
-    Returns:
-        KubernetesService instance
-
-    Raises:
-        HTTPException if a requested cluster is not found/unauthorized
+    1. the sample cluster, in demo mode
+    2. the cluster_id in the request, if this user owns it
+    3. the user's first cluster
+    4. the server's own cluster: admins only, unless SHARE_DEFAULT_CLUSTER=true
     """
-    db = request.state.db if hasattr(request.state, 'db') else SessionLocal()
+    default_service = request.app.state.k8s_service
+    if settings.DEMO_MODE:
+        return default_service
 
-    try:
-        # Prefer explicitly selected cluster from query/path
-        cluster_id = getattr(request.state, 'cluster_id', None)
-        if cluster_id:
-            return get_user_k8s_service(request, cluster_id, user_id)
+    db = request.state.db
+    cluster_id = getattr(request.state, "cluster_id", None)
+    if cluster_id:
+        return get_user_k8s_service(request, cluster_id, user_id)
 
-        # Fall back to first active user cluster if available
-        user_clusters = cluster_manager.get_user_clusters(db, user_id)
-        if user_clusters:
-            default_cluster_id = user_clusters[0].id
-            request.state.cluster_id = default_cluster_id
-            return get_user_k8s_service(request, default_cluster_id, user_id)
+    user_clusters = cluster_manager.get_user_clusters(db, user_id)
+    if user_clusters:
+        request.state.cluster_id = user_clusters[0].id
+        return get_user_k8s_service(request, user_clusters[0].id, user_id)
 
-        # No user clusters configured yet -> use global fallback/demo service
-        return request.app.state.k8s_service
-
-    finally:
-        if not hasattr(request.state, 'db'):
-            db.close()
-
-
-def require_cluster_access(cluster_id: int, user_id: int) -> Callable:
-    """
-    Decorator to require cluster access
-    
-    Usage:
-        @router.get("/pods")
-        @require_cluster_access(cluster_id, user_id)
-        async def get_pods(...):
-            ...
-    """
-    def decorator(func: Callable) -> Callable:
-        async def wrapper(*args, **kwargs):
-            # Validate cluster access
-            db = SessionLocal()
-            try:
-                cluster = cluster_manager.get_cluster_by_id(db, cluster_id, user_id)
-                if not cluster:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Access denied to this cluster"
-                    )
-                return await func(*args, **kwargs)
-            finally:
-                db.close()
-        return wrapper
-    return decorator
+    user = db.get(User, user_id)
+    if user is None or (user.role != "admin" and not settings.SHARE_DEFAULT_CLUSTER):
+        raise ClusterUnavailableError("No cluster yet. Add one in Cluster Management.")
+    default_service.ensure_connected()
+    return default_service

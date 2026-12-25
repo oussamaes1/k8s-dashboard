@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import ToastContainer from './components/Toast'
+import { useAuthStore, useClusterStore } from './store'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -17,6 +18,14 @@ const queryClient = new QueryClient({
       gcTime: 300000,
     },
   },
+})
+
+// Never show one cluster's or one user's data after switching to another.
+useClusterStore.subscribe((state, previous) => {
+  if (state.currentCluster?.id !== previous.currentCluster?.id) queryClient.resetQueries()
+})
+useAuthStore.subscribe((state, previous) => {
+  if (state.token !== previous.token) queryClient.resetQueries()
 })
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

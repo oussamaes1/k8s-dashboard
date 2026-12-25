@@ -208,7 +208,7 @@ export default function Dashboard() {
             <StatCard
               title="Pod Restarts"
               value={summary?.pods?.total_restarts || 0}
-              subtitle="Last 24 hours"
+              subtitle="Since pods started"
               icon={<Activity size={20} />}
               color={summary?.pods?.total_restarts > 5 ? 'yellow' : 'purple'}
             />

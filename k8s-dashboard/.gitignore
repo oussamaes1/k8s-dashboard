@@ -49,3 +49,6 @@ build/
 
 # Kubernetes
 *.kubeconfig
+
+# Generated secrets and databases
+data/

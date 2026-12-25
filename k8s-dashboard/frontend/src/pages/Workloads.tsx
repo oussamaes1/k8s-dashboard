@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { clusterApi } from '../services/api'
+import api, { clusterApi } from '../services/api'
 
 import { Package, RefreshCw, Play, Scale, Filter, Search, ChevronDown, ChevronUp, AlertCircle, Layers } from 'lucide-react'
 import { useAuthStore } from '../store'
-import axios from 'axios'
+import { age, useAppConfig } from '../hooks'
 
 export default function Workloads() {
-  const { isAdmin } = useAuthStore()
+  const isAdmin = useAuthStore((s) => s.isAdmin)
+  const canWrite = Boolean(useAppConfig()?.write_actions) && isAdmin
   const [selectedNamespace, setSelectedNamespace] = useState<string>('all')
   const [searchTerm, setSearchTerm] = useState('')
   const [activeTab, setActiveTab] = useState<'deployments' | 'pods'>('deployments')
@@ -39,11 +40,11 @@ export default function Workloads() {
   }
 
   const handleScaleDeployment = async () => {
-    if (!scaleDeployment || !isAdmin) return
+    if (!scaleDeployment || !canWrite) return
 
     try {
-      await axios.post(
-        `/api/v1/cluster/deployments/${scaleDeployment.namespace}/${scaleDeployment.name}/scale?replicas=${scaleDeployment.replicas}`
+      await api.post(
+        `/cluster/deployments/${scaleDeployment.namespace}/${scaleDeployment.name}/scale?replicas=${scaleDeployment.replicas}`
       )
       setActionMessage({ type: 'success', text: `Successfully scaled ${scaleDeployment.name} to ${scaleDeployment.replicas} replicas` })
       setScaleDeployment(null)
@@ -56,12 +57,12 @@ export default function Workloads() {
   }
 
   const handleRestartPod = async (namespace: string, podName: string) => {
-    if (!isAdmin) return
+    if (!canWrite) return
 
     if (!window.confirm(`Restart pod '${podName}'? It will be recreated by the controller.`)) return
 
     try {
-      await axios.post(`/api/v1/cluster/pods/${namespace}/${podName}/restart`)
+      await api.post(`/cluster/pods/${namespace}/${podName}/restart`)
       setActionMessage({ type: 'success', text: `Successfully restarted ${podName}` })
       setTimeout(() => refetchPods(), 1000)
     } catch (error: any) {
@@ -332,7 +333,7 @@ export default function Workloads() {
                           <span className={`w-2 h-2 rounded-full shadow-sm ${getStatusDot(isHealthy ? 'Ready' : 'Pending')}`} />
                           {isHealthy ? 'Healthy' : 'Updating'}
                         </span>
-                        {isAdmin && (
+                        {canWrite && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation()
@@ -430,8 +431,8 @@ export default function Workloads() {
                     </span>
                   </div>
                   <div className="col-span-1 flex items-center justify-between">
-                    <span className="text-slate-400 text-sm">{pod.age || 'N/A'}</span>
-                    {isAdmin && pod.status === 'Running' && (
+                    <span className="text-slate-400 text-sm">{age(pod.created)}</span>
+                    {canWrite && pod.status === 'Running' && (
                       <button
                         onClick={() => handleRestartPod(pod.namespace, pod.name)}
                         className="opacity-0 group-hover:opacity-100 flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/10 text-amber-400 rounded-lg hover:bg-amber-500/20 transition-all duration-200 text-xs font-medium"

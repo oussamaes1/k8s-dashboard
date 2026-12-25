@@ -3,28 +3,18 @@ Security Utilities
 Password hashing and encryption utilities for sensitive data
 """
 import hashlib
-import os
+import hmac
 import base64
-from typing import Optional
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.backends import default_backend
 import bcrypt as _bcrypt
-import logging
 
-logger = logging.getLogger(__name__)
+from app.config import settings
 
 
-# Encryption key management
-# In production, use environment variables and secure key management (AWS KMS, Azure Key Vault, etc.)
-ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
-
-if not ENCRYPTION_KEY:
-    # Generate a key if not provided (for development only)
-    # In production, this MUST be set via environment variable and stored securely
-    logger.warning("ENCRYPTION_KEY not set. Generating temporary key (NOT FOR PRODUCTION)")
-    ENCRYPTION_KEY = Fernet.generate_key().decode()
+ENCRYPTION_KEY = settings.ENCRYPTION_KEY
 
 
 def get_fernet_cipher() -> Fernet:
@@ -117,9 +107,14 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     """
     # New bcrypt hashes start with '$2b$'
     if hashed_password.startswith("$2b$"):
-        return _bcrypt.checkpw(plain_password.encode(), hashed_password.encode())
+        try:
+            return _bcrypt.checkpw(plain_password.encode(), hashed_password.encode())
+        except ValueError:  # bcrypt rejects passwords over 72 bytes
+            return False
     # Legacy SHA-256 fallback
-    return hashlib.sha256(plain_password.encode()).hexdigest() == hashed_password
+    return hmac.compare_digest(
+        hashlib.sha256(plain_password.encode()).hexdigest(), hashed_password
+    )
 
 
 def encrypt_kubeconfig(kubeconfig_content: str) -> str:
@@ -182,30 +177,3 @@ def generate_encryption_key() -> str:
         Base64 encoded encryption key
     """
     return Fernet.generate_key().decode()
-
-
-# Example usage and testing
-if __name__ == "__main__":
-    # Test encryption/decryption
-    test_data = "apiVersion: v1\nkind: Config\nclusters:\n- name: test"
-    print("Original:", test_data)
-    
-    encrypted = encrypt_data(test_data)
-    print("Encrypted:", encrypted[:50] + "...")
-    
-    decrypted = decrypt_data(encrypted)
-    print("Decrypted:", decrypted)
-    
-    assert test_data == decrypted, "Encryption/Decryption failed"
-    print("✓ Encryption test passed")
-    
-    # Test password hashing
-    password = "test_password_123"
-    hashed = hash_password(password)
-    print(f"\nPassword hash: {hashed}")
-    
-    assert verify_password(password, hashed), "Password verification failed"
-    assert not verify_password("wrong_password", hashed), "Wrong password should fail"
-    print("✓ Password hashing test passed")
-    
-    print("\n✓ All security tests passed")

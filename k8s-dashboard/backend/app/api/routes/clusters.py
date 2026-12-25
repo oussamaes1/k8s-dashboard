@@ -3,15 +3,17 @@ Cluster Management API Routes
 Multi-cluster configuration with user isolation
 """
 from typing import List, Optional
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from app.database import get_db, Cluster
-from app.api.routes.auth import verify_token, get_current_user
+from app.database import get_db
+from app.api.routes.auth import not_in_demo, verify_token
 from app.services.cluster_manager import cluster_manager
 from app.services.audit_service import audit_service
+from app.utils.clock import UTCDateTime
+from app.utils.kubeconfig import MAX_KUBECONFIG_BYTES
 import logging
 
 router = APIRouter()
@@ -54,12 +56,11 @@ class ClusterResponse(BaseModel):
     allowed_namespaces: List[str] = []
     is_namespace_restricted: bool = False
     is_active: bool = True
-    last_connected: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
+    last_connected: Optional[UTCDateTime] = None
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ClusterConnectionTest(BaseModel):
@@ -69,7 +70,7 @@ class ClusterConnectionTest(BaseModel):
     error: Optional[str] = None
 
 
-@router.post("/", response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", dependencies=[Depends(not_in_demo)], response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
 async def create_cluster_kubeconfig(
     request: ClusterCreateKubeconfigRequest,
     username: str = Depends(verify_token),
@@ -119,7 +120,7 @@ async def create_cluster_kubeconfig(
         )
 
 
-@router.post("/token", response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/token", dependencies=[Depends(not_in_demo)], response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
 async def create_cluster_token(
     request: ClusterCreateTokenRequest,
     username: str = Depends(verify_token),
@@ -170,11 +171,11 @@ async def create_cluster_token(
         )
 
 
-@router.post("/upload-kubeconfig", response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/upload-kubeconfig", dependencies=[Depends(not_in_demo)], response_model=ClusterResponse, status_code=status.HTTP_201_CREATED)
 async def upload_kubeconfig_file(
-    name: str,
+    name: str = Form(...),
     file: UploadFile = File(...),
-    description: Optional[str] = None,
+    description: Optional[str] = Form(None),
     username: str = Depends(verify_token),
     db: Session = Depends(get_db)
 ):
@@ -198,7 +199,7 @@ async def upload_kubeconfig_file(
     
     try:
         # Read file content
-        content = await file.read()
+        content = await file.read(MAX_KUBECONFIG_BYTES + 1)
         kubeconfig_content = content.decode('utf-8')
         
         # Create cluster
@@ -283,7 +284,7 @@ async def get_cluster(
     return cluster
 
 
-@router.put("/{cluster_id}", response_model=ClusterResponse)
+@router.put("/{cluster_id}", dependencies=[Depends(not_in_demo)], response_model=ClusterResponse)
 async def update_cluster(
     cluster_id: int,
     request: ClusterUpdateRequest,
@@ -334,7 +335,7 @@ async def update_cluster(
     return cluster
 
 
-@router.delete("/{cluster_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{cluster_id}", dependencies=[Depends(not_in_demo)], status_code=status.HTTP_204_NO_CONTENT)
 async def delete_cluster(
     cluster_id: int,
     username: str = Depends(verify_token),
@@ -343,7 +344,7 @@ async def delete_cluster(
     """
     Delete a cluster
     
-    Performs soft delete. All encrypted credentials are retained but cluster is marked inactive.
+    Stored credentials are erased; the entry is kept inactive for the audit log.
     """
     # Get current user from database
     from app.database import User
@@ -398,7 +399,7 @@ async def test_cluster_connection(
     
     user_id = user.id
     
-    result = cluster_manager.test_cluster_connection(db, cluster_id, user_id)
+    result = await run_in_threadpool(cluster_manager.test_cluster_connection, db, cluster_id, user_id)
     
     # Audit log
     await audit_service.log_action(

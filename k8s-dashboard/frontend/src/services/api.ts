@@ -107,7 +107,8 @@ export const metricsApi = {
 // Observability API (Phase 1)
 export const observabilityApi = {
   getSnapshot: () => api.get('/metrics/current'),
-  getHistory: (limit?: number) => api.get('/metrics/history', { params: { limit } }),
+  getHistory: (sinceMinutes: number) =>
+    api.get('/metrics/history', { params: { since_minutes: sinceMinutes, limit: 1440 } }),
   getAnomalies: (limit?: number) => api.get('/metrics/anomalies', { params: { limit } }),
   getSummary: () => api.get('/metrics/summary'),
 }
@@ -118,8 +119,8 @@ export const logsApi = {
     api.get(`/logs/pods/${namespace}/${podName}`, { params: { tail_lines: tailLines } }),
   search: (query: string, namespace?: string, severity?: string, limit?: number) => 
     api.get('/logs/search', { params: { query, namespace, severity, limit } }),
-  getAggregated: (namespace?: string, sinceMinutes?: number) => 
-    api.get('/logs/aggregate', { params: { namespace, since_minutes: sinceMinutes } }),
+  getAggregated: (namespace?: string, sinceMinutes?: number, severity?: string) => 
+    api.get('/logs/aggregate', { params: { namespace, since_minutes: sinceMinutes, severity } }),
   getStats: (namespace?: string) => api.get('/logs/stats', { params: { namespace } }),
 }
 
@@ -129,8 +130,8 @@ export const alertsApi = {
     api.get('/alerts/', { params: { status, severity } }),
   getActive: () => api.get('/alerts/active'),
   get: (alertId: string) => api.get(`/alerts/${alertId}`),
-  acknowledge: (alertId: string, acknowledgedBy: string, comment?: string) => 
-    api.post(`/alerts/${alertId}/acknowledge`, { acknowledged_by: acknowledgedBy, comment }),
+  acknowledge: (alertId: string, comment?: string) => 
+    api.post(`/alerts/${alertId}/acknowledge`, { comment }),
   resolve: (alertId: string) => api.post(`/alerts/${alertId}/resolve`),
   getRules: () => api.get('/alerts/rules/'),
   createRule: (rule: {

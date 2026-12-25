@@ -34,8 +34,8 @@ export default function Settings() {
       setPasswordError('New passwords do not match')
       return
     }
-    if (passwordData.newPassword.length < 6) {
-      setPasswordError('Password must be at least 6 characters')
+    if (passwordData.newPassword.length < 8) {
+      setPasswordError('Password must be at least 8 characters')
       return
     }
 
@@ -301,7 +301,7 @@ export default function Settings() {
                     className="w-full px-4 py-3 bg-slate-900/80 border border-slate-700/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-red-500/50 focus:ring-2 focus:ring-red-500/20 transition-all"
                     placeholder="Enter new password"
                     required
-                    minLength={6}
+                    minLength={8}
                   />
                 </div>
                 <div>
@@ -314,7 +314,7 @@ export default function Settings() {
                     className="w-full px-4 py-3 bg-slate-900/80 border border-slate-700/50 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-red-500/50 focus:ring-2 focus:ring-red-500/20 transition-all"
                     placeholder="Confirm new password"
                     required
-                    minLength={6}
+                    minLength={8}
                   />
                 </div>
 
@@ -358,7 +358,7 @@ export default function Settings() {
                 </div>
                 <div className="rounded-lg bg-slate-900/50 border border-slate-700/50 p-4">
                   <p className="text-slate-500 text-xs mb-1">Encryption</p>
-                  <p className="text-white font-medium">AES-256 (Fernet)</p>
+                  <p className="text-white font-medium">AES-128-CBC + HMAC (Fernet)</p>
                 </div>
               </div>
             </div>

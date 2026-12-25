@@ -100,7 +100,7 @@ export default function Login() {
         <div className="text-center mt-12">
           <div className="inline-flex items-center gap-3 text-slate-500 text-xs">
             <div className="w-1.5 h-1.5 rounded-full bg-green-500/60 animate-pulse" />
-            Kubernetes Cluster Management &middot; Secure Access &middot; Enterprise Ready
+            Kubernetes Cluster Management &middot; Open Source
           </div>
         </div>
       </div>

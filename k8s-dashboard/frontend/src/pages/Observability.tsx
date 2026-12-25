@@ -15,11 +15,11 @@ import { Activity, AlertTriangle, Cpu, MemoryStick, RefreshCw, Timer, Waves } fr
 import { observabilityApi } from '../services/api'
 import { useClusterStore } from '../store'
 
-const RANGE_TO_LIMIT: Record<string, number> = {
+const RANGE_MINUTES: Record<string, number> = {
   '15m': 15,
   '1h': 60,
-  '6h': 120,
-  '24h': 240,
+  '6h': 360,
+  '24h': 1440,
 }
 
 function MetricCard({ title, value, subtitle, icon }: { title: string; value: string | number; subtitle: string; icon: React.ReactNode }) {
@@ -62,11 +62,13 @@ function TimeTooltip({ active, payload, label }: any) {
   )
 }
 
+const percent = (value?: number | null) => (value == null ? 'n/a' : `${value}%`)
+
 export default function Observability() {
   const { selectedNamespace, refreshInterval } = useClusterStore()
   const [range, setRange] = useState<'15m' | '1h' | '6h' | '24h'>('1h')
 
-  const historyLimit = RANGE_TO_LIMIT[range]
+  const sinceMinutes = RANGE_MINUTES[range]
 
   const { data: snapshot, isLoading: snapshotLoading, refetch: refetchSnapshot } = useQuery({
     queryKey: ['observability', 'snapshot', selectedNamespace],
@@ -75,8 +77,8 @@ export default function Observability() {
   })
 
   const { data: history, isLoading: historyLoading, refetch: refetchHistory } = useQuery({
-    queryKey: ['observability', 'history', selectedNamespace, historyLimit],
-    queryFn: () => observabilityApi.getHistory(historyLimit).then((res) => res.data),
+    queryKey: ['observability', 'history', selectedNamespace, sinceMinutes],
+    queryFn: () => observabilityApi.getHistory(sinceMinutes).then((res) => res.data),
     refetchInterval: refreshInterval,
   })
 
@@ -101,7 +103,7 @@ export default function Observability() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-white tracking-tight">Observability</h1>
-          <p className="text-slate-400 mt-1">Grafana-style cluster telemetry with anomaly context</p>
+          <p className="text-slate-400 mt-1">Cluster usage recorded while this dashboard is in use</p>
         </div>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 p-1 bg-slate-800/70 border border-slate-700/50 rounded-lg">
@@ -128,20 +130,26 @@ export default function Observability() {
 
       {isDemoMode && (
         <div className="border border-amber-500/30 bg-amber-500/10 text-amber-300 rounded-xl px-4 py-3 text-sm">
-          Running with reduced-fidelity telemetry (demo mode). Connect a live cluster for full observability depth.
+          Demo mode: these numbers are sample data.
+        </div>
+      )}
+
+      {snapshot && !snapshot.metrics_available && (
+        <div className="border border-amber-500/30 bg-amber-500/10 text-amber-300 rounded-xl px-4 py-3 text-sm">
+          CPU and memory usage need metrics-server, which is not installed in this cluster.
         </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <MetricCard
           title="CPU Utilization"
-          value={`${snapshot?.cluster?.cpu_utilization_percent ?? 0}%`}
-          subtitle={`Namespace: ${selectedNamespace}`}
+          value={percent(snapshot?.cluster?.cpu_utilization_percent)}
+          subtitle="All nodes"
           icon={<Cpu size={18} />}
         />
         <MetricCard
           title="Memory Utilization"
-          value={`${snapshot?.cluster?.memory_utilization_percent ?? 0}%`}
+          value={percent(snapshot?.cluster?.memory_utilization_percent)}
           subtitle="Cluster aggregate"
           icon={<MemoryStick size={18} />}
         />
@@ -152,7 +160,7 @@ export default function Observability() {
           icon={<AlertTriangle size={18} />}
         />
         <MetricCard
-          title="Pod Throughput"
+          title="Running Pods"
           value={snapshot?.cluster?.pods_running ?? 0}
           subtitle={`${snapshot?.cluster?.pods_pending ?? 0} pending`}
           icon={<Activity size={18} />}
@@ -189,6 +197,9 @@ export default function Observability() {
             <Waves size={16} className="text-purple-400" />
             <h2 className="text-white font-semibold">Network Throughput</h2>
           </div>
+          {snapshot && !snapshot.network_available ? (
+            <p className="text-slate-400 text-sm py-12 text-center">Not available: metrics-server does not report network traffic.</p>
+          ) : (
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={points}>
@@ -216,6 +227,7 @@ export default function Observability() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          )}
         </div>
       </div>
 

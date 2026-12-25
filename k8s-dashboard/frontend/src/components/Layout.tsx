@@ -68,7 +68,7 @@ export default function Layout() {
   const navigate = useNavigate()
   const { activeAlerts, criticalAlerts } = useAlertStore()
   const { user, isAdmin, logout } = useAuthStore()
-  const { isConnected } = useClusterStore()
+  const { isConnected, demoMode } = useClusterStore()
 
   const navItems = isAdmin ? adminNavItems : userNavItems
 
@@ -262,7 +262,7 @@ export default function Layout() {
                 isConnected ? 'text-emerald-400' : 'text-amber-400'
               )}
             >
-              {isConnected ? 'Cluster Connected' : 'Demo Mode Active'}
+              {isConnected ? 'Cluster Connected' : demoMode ? 'Demo Mode Active' : 'No Cluster Connected'}
             </span>
           </div>
         </div>

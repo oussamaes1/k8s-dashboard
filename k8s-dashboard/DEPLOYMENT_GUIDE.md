@@ -1,5 +1,7 @@
 # 🚀 Deployment Guide: Deploy Your Apps to Kubernetes
 
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 This guide explains how to deploy your own containerized applications to the Kubernetes cluster and monitor them through the K8s Dashboard.
 
 ---

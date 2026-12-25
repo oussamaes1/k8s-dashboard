@@ -1,5 +1,7 @@
 # Kubernetes Cloud Management Dashboard - Setup Guide
 
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 A bachelor thesis project: Simplified cloud management dashboard for Kubernetes workloads with Minikube.
 
 ## Features
@@ -99,11 +101,11 @@ Frontend will be available at: http://localhost:5173
 
 **Admin Account:**
 - Username: `admin`
-- Password: `admin`
+- Password: set by `ADMIN_PASSWORD`, or printed once in the backend log
 
 **User Account:**
 - Username: `user`
-- Password: `user`
+- Password: set by `ADMIN_PASSWORD`, or printed once in the backend log
 
 ## Docker Deployment
 
@@ -217,7 +219,7 @@ k8s-dashboard/
 
 ### 1. Login
 - Navigate to http://localhost:5173
-- Use default credentials (admin/admin or user/user)
+- Use the generated admin password
 - You'll be redirected based on your role
 
 ### 2. Select Project/Namespace

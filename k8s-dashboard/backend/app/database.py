@@ -3,14 +3,18 @@ Database Configuration and Models
 Multi-user, Multi-cluster support with SQLAlchemy
 """
 from datetime import datetime
-from typing import Optional
 from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, Boolean, JSON
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session
-import os
+import logging
+import secrets
 
-# Database URL - Use SQLite for development, PostgreSQL for production
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./k8s_dashboard.db")
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# SQLite for development, PostgreSQL for production
+DATABASE_URL = settings.DATABASE_URL
 
 # Create engine
 engine = create_engine(
@@ -120,23 +124,48 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
+DEMO_USERNAME = "demo"
+DEMO_PASSWORD = "demo"
+
+
 def create_default_admin(db: Session):
-    """Create default admin user if not exists"""
-    from app.utils.security import hash_password
-    
-    admin = db.query(User).filter(User.username == "admin").first()
-    if not admin:
-        admin = User(
-            username="admin",
-            email="admin@k8s-dashboard.com",
-            hashed_password=hash_password("admin"),
-            role="admin",
-            is_active=True
+    """
+    Make sure one admin exists.
+
+    Returns (user, password). The password is only returned when this call
+    created the account; there is no fixed default password.
+    """
+    from app.utils.security import hash_password, verify_password
+
+    admin = db.query(User).filter(User.role == "admin").first()
+    if admin:
+        if not settings.DEMO_MODE and verify_password("admin", admin.hashed_password):
+            logger.warning(
+                "SECURITY: '%s' still uses the old default password 'admin'. Change it now in Settings.",
+                admin.username,
+            )
+        return admin, None
+
+    if settings.DEMO_MODE:
+        username, password = DEMO_USERNAME, DEMO_PASSWORD
+    else:
+        username, password = "admin", settings.ADMIN_PASSWORD or secrets.token_urlsafe(12)
+
+    admin = User(
+        username=username,
+        email=f"{username}@k8s-dashboard.com",
+        hashed_password=hash_password(password),
+        role="admin",
+        is_active=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+    if not settings.DEMO_MODE and not settings.ADMIN_PASSWORD:
+        logger.warning(
+            "Created user 'admin' with password: %s  (shown once - save it now)", password
         )
-        db.add(admin)
-        db.commit()
-        db.refresh(admin)
-    return admin
+    return admin, password
 
 
 if __name__ == "__main__":

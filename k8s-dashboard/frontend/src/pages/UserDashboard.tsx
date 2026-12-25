@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Activity, Server, AlertCircle, TrendingUp, Clock, ArrowRight, CheckCircle, XCircle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../store'
-import axios from 'axios'
+import api from '../services/api'
 
 interface UserStats {
   pods_viewed: number
@@ -52,8 +52,8 @@ export default function UserDashboard() {
 
   const fetchSystemStatus = async () => {
     try {
-      const healthRes = await axios.get('/api/v1/cluster/health')
-      const healthy = healthRes.data?.healthy === true
+      const healthRes = await api.get('/cluster/info')
+      const healthy = healthRes.data?.connected === true || healthRes.data?.demo_mode === true
       setSystemStatus({ api: true, cluster: healthy, monitoring: healthy })
     } catch {
       setSystemStatus(prev => ({ ...prev, api: true }))
@@ -62,7 +62,7 @@ export default function UserDashboard() {
 
   const fetchUserStats = async () => {
     try {
-      const response = await axios.get('/api/v1/auth/user-stats')
+      const response = await api.get('/auth/user-stats')
       setStats(response.data)
     } catch (error) {
       console.error('Failed to fetch stats:', error)
@@ -74,7 +74,7 @@ export default function UserDashboard() {
 
   const fetchRecentActivity = async () => {
     try {
-      const response = await axios.get('/api/v1/auth/recent-activity')
+      const response = await api.get('/auth/recent-activity')
       setRecentActivity(response.data)
     } catch (error) {
       console.error('Failed to fetch activity:', error)

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import axios from 'axios'
+import api from '../services/api'
 
 interface User {
   username: string
@@ -85,7 +86,7 @@ export const useClusterStore = create<ClusterState>()(
   persist(
     (set, get) => ({
       isConnected: false,
-      demoMode: true,
+      demoMode: false,
       selectedNamespace: 'default',
       availableNamespaces: [],
       refreshInterval: 30000, // 30 seconds
@@ -96,7 +97,7 @@ export const useClusterStore = create<ClusterState>()(
       setSelectedNamespace: (namespace) => {
         set({ selectedNamespace: namespace })
         // Notify backend of namespace selection
-        axios.post(`/api/v1/namespaces/${namespace}/select`).catch(err => {
+        api.post(`/namespaces/${namespace}/select`).catch(err => {
           console.error('Failed to select namespace:', err)
         })
       },
@@ -106,7 +107,7 @@ export const useClusterStore = create<ClusterState>()(
       setClusters: (clusters) => set({ clusters }),
       fetchAvailableNamespaces: async () => {
         try {
-          const response = await axios.get('/api/v1/namespaces')
+          const response = await api.get('/namespaces')
           const namespaces = response.data.map((ns: any) => ns.name)
           set({ availableNamespaces: namespaces })
         } catch (error) {
@@ -115,7 +116,7 @@ export const useClusterStore = create<ClusterState>()(
       },
       fetchClusters: async () => {
         try {
-          const response = await axios.get('/api/v1/clusters/')
+          const response = await api.get('/clusters/')
           const clusters = response.data
           const currentCluster = get().currentCluster
 
