@@ -2,34 +2,17 @@
 Metrics API Routes
 Endpoints for cluster metrics and anomaly detection
 """
-from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi import APIRouter, HTTPException, Query, Request, Depends
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
-from datetime import datetime
 from app.api.routes.auth import get_current_user
 from app.middleware import resolve_user_k8s_service
+from app.services import monitor
+from app.services.anomaly_detector import AnomalyDetector
+from app.services.kubernetes_service import quantity
+from app.utils.clock import now_iso
 
 router = APIRouter()
-
-
-def _parse_memory(value: str) -> int:
-    """Parse Kubernetes memory string (e.g., '24191164Ki', '16Gi', '512Mi') to MiB."""
-    if isinstance(value, (int, float)):
-        return int(value)
-    value = str(value).strip()
-    try:
-        if value.endswith("Ki"):
-            return int(value[:-2]) // 1024  # KiB to MiB
-        elif value.endswith("Mi"):
-            return int(value[:-2])
-        elif value.endswith("Gi"):
-            return int(value[:-2]) * 1024
-        elif value.endswith("Ti"):
-            return int(value[:-2]) * 1024 * 1024
-        else:
-            return int(value)
-    except (ValueError, TypeError):
-        return 0
 
 
 class MetricsInput(BaseModel):
@@ -43,137 +26,89 @@ class MetricsInput(BaseModel):
     pod_restarts: float = 0
 
 
+def _service(request: Request, current_user = Depends(get_current_user)):
+    return resolve_user_k8s_service(request, current_user.id)
+
+
 @router.get("/current")
-async def get_current_metrics(request: Request, current_user = Depends(get_current_user)) -> Dict[str, Any]:
-    """Get current cluster metrics"""
-    k8s_service = resolve_user_k8s_service(request, current_user.id)
-    
-    pods = k8s_service.get_pods()
-    nodes = k8s_service.get_nodes()
-    
-    # Calculate basic metrics
+def get_current_metrics(service = Depends(_service)) -> Dict[str, Any]:
+    """Current cluster totals. Utilisation is null when metrics-server is not installed."""
+    data = monitor.snapshot(service)
+    nodes, pods = data["nodes"], data["pods"]
     return {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": now_iso(),
         "cluster": {
             "nodes_total": len(nodes),
-            "nodes_ready": sum(1 for n in nodes if n.get("status") == "Ready"),
+            "nodes_ready": sum(n["status"] == "Ready" for n in nodes),
             "pods_total": len(pods),
-            "pods_running": sum(1 for p in pods if p.get("status") == "Running"),
-            "pods_pending": sum(1 for p in pods if p.get("status") == "Pending"),
-            "total_restarts": sum(p.get("restarts", 0) for p in pods)
+            "pods_running": sum(p["status"] == "Running" for p in pods),
+            "pods_pending": sum(p["status"] == "Pending" for p in pods),
+            "total_restarts": sum(p["restarts"] for p in pods),
+            "cpu_utilization_percent": data["usage"]["cpu_percent"],
+            "memory_utilization_percent": data["usage"]["memory_percent"],
         },
         "resources": {
-            "total_cpu_capacity": sum(int(n.get("cpu", 0)) for n in nodes),
-            "total_memory_capacity": sum(
-                _parse_memory(n.get("memory", "0Gi"))
-                for n in nodes
-            ),
-            "total_pods_capacity": sum(int(n.get("pods", 0)) for n in nodes)
+            "total_cpu_capacity": sum(quantity(n["cpu"]) for n in nodes),
+            "total_memory_capacity": round(sum(quantity(n["memory"]) for n in nodes) / 1024 ** 2),  # MiB
+            "total_pods_capacity": int(sum(quantity(n["pods"]) for n in nodes)),
         },
-        "demo_mode": not k8s_service.is_connected()
+        "metrics_available": data["metrics_available"],
+        "network_available": data["network"]["network_in"] is not None,
+        "demo_mode": service.demo,
     }
 
 
 @router.get("/nodes/{node_name}")
-async def get_node_metrics(node_name: str, request: Request, current_user = Depends(get_current_user)) -> Dict[str, Any]:
-    """Get metrics for a specific node"""
-    k8s_service = resolve_user_k8s_service(request, current_user.id)
-    nodes = k8s_service.get_nodes()
-    
-    for node in nodes:
-        if node.get("name") == node_name:
-            # In real scenario, would fetch from metrics-server
-            return {
-                "node": node_name,
-                "timestamp": datetime.utcnow().isoformat(),
-                "cpu": {
-                    "capacity": node.get("cpu", "N/A"),
-                    "usage_percent": 45.5  # Demo value
-                },
-                "memory": {
-                    "capacity": node.get("memory", "N/A"),
-                    "usage_percent": 62.3  # Demo value
-                },
-                "pods": {
-                    "capacity": node.get("pods", "N/A"),
-                    "running": 25  # Demo value
-                }
-            }
-    
-    raise HTTPException(status_code=404, detail=f"Node {node_name} not found")
+def get_node_metrics(node_name: str, service = Depends(_service)) -> Dict[str, Any]:
+    """Usage of one node"""
+    data = monitor.snapshot(service)
+    node = next((n for n in data["nodes"] if n["name"] == node_name), None)
+    if node is None:
+        raise HTTPException(status_code=404, detail=f"Node {node_name} not found")
+    usage = data["node_usage"][node_name]
+    return {
+        "node": node_name,
+        "timestamp": now_iso(),
+        "cpu": {"capacity": node["cpu"], "usage_percent": usage["cpu_percent"]},
+        "memory": {"capacity": node["memory"], "usage_percent": usage["memory_percent"]},
+        "pods": {
+            "capacity": node["pods"],
+            "running": sum(p["node"] == node_name and p["status"] == "Running" for p in data["pods"]),
+        },
+    }
 
 
 @router.post("/detect")
-async def detect_anomaly(metrics: MetricsInput, request: Request, _user: str = Depends(get_current_user)) -> Dict[str, Any]:
-    """Detect anomalies in provided metrics"""
-    anomaly_detector = request.app.state.anomaly_detector
-    
-    metrics_dict = metrics.model_dump()
-    is_anomaly, score, details = anomaly_detector.detect(metrics_dict)
-    
-    return {
-        "is_anomaly": is_anomaly,
-        "anomaly_score": score,
-        "details": details,
-        "input_metrics": metrics_dict
-    }
+def detect_anomaly(metrics: MetricsInput, _user = Depends(get_current_user)) -> Dict[str, Any]:
+    """Check values you provide against fixed thresholds (the trained model only fits live cluster data)."""
+    values = metrics.model_dump()
+    is_anomaly, score, details = AnomalyDetector.check_rules(values)
+    return {"is_anomaly": is_anomaly, "anomaly_score": score, "details": details, "input_metrics": values}
 
 
 @router.get("/anomalies")
-async def get_anomaly_history(
-    request: Request,
-    limit: int = 20,
-    _user: str = Depends(get_current_user)
+def get_anomaly_history(
+    limit: int = Query(default=20, ge=1, le=100), service = Depends(_service)
 ) -> List[Dict[str, Any]]:
-    """Get history of detected anomalies"""
-    anomaly_detector = request.app.state.anomaly_detector
-    return anomaly_detector.get_anomaly_history(limit)
+    """Anomalies found in this cluster since the server started, newest first"""
+    return service.detector.get_anomaly_history(limit)
 
 
 @router.get("/summary")
-async def get_metrics_summary(request: Request, _user: str = Depends(get_current_user)) -> Dict[str, Any]:
-    """Get summary statistics of collected metrics"""
-    anomaly_detector = request.app.state.anomaly_detector
-    return anomaly_detector.get_metrics_summary()
+def get_metrics_summary(service = Depends(_service)) -> Dict[str, Any]:
+    """What the anomaly model has learned so far"""
+    return service.detector.get_metrics_summary()
 
 
 @router.get("/history")
-async def get_metrics_history(
-    request: Request,
+def get_metrics_history(
     metric: Optional[str] = None,
-    limit: int = 100,
-    _user: str = Depends(get_current_user)
+    limit: int = Query(default=360, ge=1, le=1440),
+    since_minutes: Optional[int] = Query(default=None, ge=1, le=1440),
+    service = Depends(_service),
 ) -> Dict[str, Any]:
-    """Get historical metrics data for charting"""
-    # Demo data for visualization
-    import random
-    from datetime import timedelta
-    
-    now = datetime.utcnow()
-    data_points = []
-    
-    for i in range(min(limit, 60)):
-        timestamp = now - timedelta(minutes=i)
-        point = {
-            "timestamp": timestamp.isoformat(),
-            "cpu_percent": 40 + random.uniform(-15, 25),
-            "memory_percent": 55 + random.uniform(-10, 20),
-            "disk_percent": 35 + random.uniform(-5, 10),
-            "pod_count": 6 + random.randint(-1, 2),
-            "network_in": random.uniform(100, 500),
-            "network_out": random.uniform(50, 300)
-        }
-        
-        if metric:
-            point = {
-                "timestamp": point["timestamp"],
-                metric: point.get(metric, 0)
-            }
-        
-        data_points.append(point)
-    
-    return {
-        "data": list(reversed(data_points)),
-        "metric": metric or "all",
-        "count": len(data_points)
-    }
+    """Samples recorded while the dashboard was in use (kept in memory)"""
+    points = monitor.history(service, limit, since_minutes)
+    if metric:
+        points = [{"timestamp": p["timestamp"], metric: p.get(metric)} for p in points]
+    return {"data": points, "metric": metric or "all", "count": len(points)}

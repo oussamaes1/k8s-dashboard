@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { clusterApi } from '../services/api'
+import api, { clusterApi } from '../services/api'
 
 import { Box, RefreshCw, Search, Filter, ChevronDown, ChevronUp, Layers, AlertCircle, Terminal, Clock, RotateCcw, Network } from 'lucide-react'
-import { useClusterStore } from '../store'
-import axios from 'axios'
+import { useAuthStore, useClusterStore } from '../store'
+import { age, useAppConfig } from '../hooks'
 
 export default function Pods() {
   const { selectedNamespace } = useClusterStore()
+  const isAdmin = useAuthStore((s) => s.isAdmin)
+  const canWrite = Boolean(useAppConfig()?.write_actions) && isAdmin
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedPods, setExpandedPods] = useState<Set<string>>(new Set())
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -30,7 +32,7 @@ export default function Pods() {
     if (!window.confirm(`Restart pod '${podName}'? It will be recreated by the controller.`)) return
 
     try {
-      await axios.post(`/api/v1/cluster/pods/${namespace}/${podName}/restart`)
+      await api.post(`/cluster/pods/${namespace}/${podName}/restart`)
       setActionMessage({ type: 'success', text: `Successfully restarted ${podName}` })
       setTimeout(() => refetch(), 1000)
     } catch (error: any) {
@@ -265,10 +267,10 @@ export default function Pods() {
                       </span>
                     </div>
                     <div className="col-span-1 text-slate-400 text-sm">
-                      {pod.age || 'N/A'}
+                      {age(pod.created)}
                     </div>
                     <div className="col-span-1 flex items-center justify-end gap-2">
-                      {pod.status === 'Running' && (
+                      {canWrite && pod.status === 'Running' && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
@@ -313,7 +315,7 @@ export default function Pods() {
                             <Clock size={14} className="text-purple-400" />
                             <p className="text-slate-500 text-xs uppercase tracking-wider">Age</p>
                           </div>
-                          <p className="text-white font-medium">{pod.age || 'N/A'}</p>
+                          <p className="text-white font-medium">{age(pod.created)}</p>
                         </div>
                       </div>
                       {pod.containers && pod.containers.length > 0 && (

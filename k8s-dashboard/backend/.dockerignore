@@ -10,3 +10,8 @@ venv/
 *.sqlite3
 .git
 .gitignore
+data/
+*.db
+.env
+tests/
+__pycache__/

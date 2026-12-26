@@ -4,9 +4,11 @@ Endpoints for managing Kubernetes namespaces (projects)
 """
 from fastapi import APIRouter, HTTPException, Request, Depends
 from pydantic import BaseModel
+from collections import Counter
 from typing import List, Dict, Any, Optional
 from app.api.routes.auth import get_current_user
 from app.middleware import resolve_user_k8s_service
+from app.services.anomaly_detector import FAILED_STATES
 import logging
 
 router = APIRouter()
@@ -38,7 +40,7 @@ NAMESPACE_METADATA_DB: Dict[str, Dict[str, Any]] = {
 
 
 @router.get("", response_model=List[NamespaceResponse])
-async def get_namespaces(
+def get_namespaces(
     request: Request,
     current_user = Depends(get_current_user)
 ):
@@ -49,31 +51,23 @@ async def get_namespaces(
     k8s_service = resolve_user_k8s_service(request, current_user.id)
     namespaces = k8s_service.get_namespaces()
     
-    # Filter out internal system namespaces
-    filtered = []
-    for ns in namespaces:
-        # Skip kube-node-lease and other internal namespaces
-        if ns["name"] not in ["kube-node-lease"]:
-            # Get pod count for this namespace
-            pods = k8s_service.get_pods(ns["name"])
-            pod_count = len(pods)
-            
-            # Get metadata if available
-            metadata = NAMESPACE_METADATA_DB.get(ns["name"], {})
-            
-            filtered.append(NamespaceResponse(
-                name=ns["name"],
-                status=ns["status"],
-                created=ns.get("created"),
-                description=metadata.get("description"),
-                pod_count=pod_count
-            ))
-    
-    return filtered
+    # One request for all pods instead of one per namespace
+    counts = Counter(pod["namespace"] for pod in k8s_service.get_pods())
+    return [
+        NamespaceResponse(
+            name=ns["name"],
+            status=ns["status"],
+            created=ns.get("created"),
+            description=NAMESPACE_METADATA_DB.get(ns["name"], {}).get("description"),
+            pod_count=counts[ns["name"]],
+        )
+        for ns in namespaces
+        if ns["name"] != "kube-node-lease"
+    ]
 
 
 @router.post("/{namespace}/select")
-async def select_namespace(
+def select_namespace(
     namespace: str,
     request: Request,
     current_user = Depends(get_current_user)
@@ -105,7 +99,7 @@ async def select_namespace(
 
 
 @router.get("/{namespace}/summary")
-async def get_namespace_summary(
+def get_namespace_summary(
     namespace: str,
     request: Request,
     current_user = Depends(get_current_user)
@@ -133,13 +127,13 @@ async def get_namespace_summary(
     # Calculate statistics
     pods_running = sum(1 for p in pods if p.get("status") == "Running")
     pods_pending = sum(1 for p in pods if p.get("status") == "Pending")
-    pods_failed = sum(1 for p in pods if p.get("status") in ["Failed", "Error", "CrashLoopBackOff"])
+    pods_failed = sum(1 for p in pods if p.get("status") in FAILED_STATES)
     total_restarts = sum(p.get("restarts", 0) for p in pods)
     
     # Recent events (last 10)
     recent_events = sorted(
         events,
-        key=lambda e: e.get("last_seen", ""),
+        key=lambda e: e.get("last_seen") or "",
         reverse=True
     )[:10]
     
@@ -165,7 +159,7 @@ async def get_namespace_summary(
 
 
 @router.get("/{namespace}/health")
-async def get_namespace_health(
+def get_namespace_health(
     namespace: str,
     request: Request,
     current_user = Depends(get_current_user)
@@ -182,7 +176,7 @@ async def get_namespace_health(
     # Health metrics
     total_pods = len(pods)
     running_pods = sum(1 for p in pods if p.get("status") == "Running")
-    failed_pods = sum(1 for p in pods if p.get("status") in ["Failed", "Error", "CrashLoopBackOff"])
+    failed_pods = sum(1 for p in pods if p.get("status") in FAILED_STATES)
     high_restart_pods = sum(1 for p in pods if p.get("restarts", 0) > 5)
     
     # Event analysis

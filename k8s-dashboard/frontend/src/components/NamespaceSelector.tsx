@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useClusterStore } from '../store'
-import axios from 'axios'
+import api from '../services/api'
 import { Layers } from 'lucide-react'
 
 interface Namespace {
@@ -16,7 +16,7 @@ export default function NamespaceSelector() {
   
   const { data: namespaces, isLoading } = useQuery({
     queryKey: ['namespaces'],
-    queryFn: () => axios.get('/api/v1/namespaces').then(res => res.data as Namespace[]),
+    queryFn: () => api.get('/namespaces').then(res => res.data as Namespace[]),
     refetchInterval: 30000,
   })
 

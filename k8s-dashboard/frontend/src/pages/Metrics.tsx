@@ -209,6 +209,9 @@ export default function Metrics() {
 
         {/* Network Traffic */}
         <Card title="Network Traffic">
+          {currentMetrics && !currentMetrics.network_available ? (
+            <p className="text-slate-400 text-sm py-12 text-center">Not available: metrics-server does not report network traffic.</p>
+          ) : (
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={metricsHistory?.data || []}>
@@ -255,6 +258,7 @@ export default function Metrics() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          )}
         </Card>
 
         {/* Pod Count */}
@@ -297,7 +301,7 @@ export default function Metrics() {
       </div>
 
       {/* Anomalies */}
-      <Card title="Recent Anomalies Detected (AI-Powered)">
+      <Card title="Recent Anomalies Detected">
         {anomalies && anomalies.length > 0 ? (
           <div className="space-y-3">
             {anomalies.map((anomaly: any, index: number) => {
@@ -321,8 +325,10 @@ export default function Metrics() {
                       </div>
                       {anomaly.contributing_factors?.map((factor: any, i: number) => (
                         <p key={i} className="text-sm text-slate-400 ml-7">
-                          <span className="text-slate-300 font-medium">{factor.feature}</span>: {factor.current_value?.toFixed(2)}{' '}
-                          <span className="text-slate-500">(z-score: {factor.z_score?.toFixed(2)})</span>
+                          <span className="text-slate-300 font-medium">{factor.feature}</span>: {(factor.current_value ?? factor.value)?.toFixed(2)}{' '}
+                          {factor.z_score != null && (
+                            <span className="text-slate-500">(z-score: {factor.z_score.toFixed(2)})</span>
+                          )}
                         </p>
                       ))}
                     </div>
@@ -341,7 +347,9 @@ export default function Metrics() {
             </div>
             <p className="text-emerald-400 text-lg font-semibold">No anomalies detected</p>
             <p className="text-slate-500 text-sm mt-2">
-              Isolation Forest algorithm is actively monitoring cluster metrics
+              {metricsSummary?.model_trained
+                ? 'The Isolation Forest model is checking cluster metrics'
+                : `Using simple thresholds while the model learns (${metricsSummary?.samples_needed ?? 50} more samples needed)`}
             </p>
           </div>
         )}

@@ -3,13 +3,12 @@ Cluster Management Service
 Handles multi-cluster configuration and dynamic Kubernetes client management
 """
 import logging
-import tempfile
-import os
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from sqlalchemy.orm import Session
 
-from app.database import Cluster, User
+from app.database import Cluster
+from app.utils.kubeconfig import parse_kubeconfig, validate_api_server
 from app.utils.security import encrypt_kubeconfig, decrypt_kubeconfig, encrypt_token, decrypt_token
 from app.services.kubernetes_service import KubernetesService
 
@@ -50,6 +49,8 @@ class ClusterManager:
         Returns:
             Created Cluster instance
         """
+        parse_kubeconfig(kubeconfig_content)  # raises ValueError if unsafe
+
         # Encrypt kubeconfig
         encrypted = encrypt_kubeconfig(kubeconfig_content)
         
@@ -98,6 +99,8 @@ class ClusterManager:
         Returns:
             Created Cluster instance
         """
+        validate_api_server(api_server_url)
+
         # Encrypt token
         encrypted_token = encrypt_token(token)
         
@@ -220,8 +223,10 @@ class ClusterManager:
         if not cluster:
             return False
         
-        # Soft delete
+        # Keep the row for the audit log, but erase the credentials
         cluster.is_active = False
+        cluster.encrypted_kubeconfig = None
+        cluster.encrypted_token = None
         cluster.updated_at = datetime.utcnow()
         
         db.commit()
@@ -250,25 +255,16 @@ class ClusterManager:
         Returns:
             KubernetesService instance or None if cluster not found
         """
-        # Check cache first
-        if cluster_id in self._cluster_cache:
-            cached_service = self._cluster_cache[cluster_id]
-            if cached_service.is_connected():
-                return cached_service
-
-            # Avoid permanently serving a stale disconnected client
-            logger.warning(
-                "Cached Kubernetes service for cluster %s is disconnected; recreating client",
-                cluster_id,
-            )
-            del self._cluster_cache[cluster_id]
-        
-        # Get cluster from database
+        # Check ownership before the cache: the cache is shared by all users.
         cluster = self.get_cluster_by_id(db, cluster_id, user_id)
         if not cluster:
             logger.warning(f"Cluster {cluster_id} not found for user {user_id}")
             return None
-        
+
+        cached_service = self._cluster_cache.get(cluster_id)
+        if cached_service and cached_service.is_connected():
+            return cached_service
+
         # Create KubernetesService instance
         try:
             k8s_service = self._create_k8s_service_from_cluster(cluster)
@@ -304,26 +300,11 @@ class ClusterManager:
             # Use kubeconfig method
             kubeconfig_content = decrypt_kubeconfig(cluster.encrypted_kubeconfig)
             
-            # Write kubeconfig to temporary file
-            temp_file = tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.yaml')
-            temp_file.write(kubeconfig_content)
-            temp_file.close()
-            
-            # Create service with temp kubeconfig
-            k8s_service = KubernetesService(
-                in_cluster=False,
-                config_path=temp_file.name,
-                allowed_namespaces=cluster.allowed_namespaces if cluster.is_namespace_restricted else None
+            return KubernetesService(
+                config_dict=parse_kubeconfig(kubeconfig_content),
+                allowed_namespaces=cluster.allowed_namespaces if cluster.is_namespace_restricted else None,
             )
-            
-            # Clean up temp file after initialization
-            try:
-                os.unlink(temp_file.name)
-            except OSError:
-                pass
-            
-            return k8s_service
-            
+
         elif cluster.api_server_url and cluster.encrypted_token:
             # Use token method
             token = decrypt_token(cluster.encrypted_token)

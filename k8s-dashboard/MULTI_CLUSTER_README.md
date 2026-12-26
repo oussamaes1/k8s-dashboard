@@ -1,5 +1,7 @@
 # 🚀 MULTI-CLUSTER UPGRADE - README
 
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 ## 🎉 System Upgrade Complete!
 
 Your Kubernetes Dashboard has been successfully upgraded from a single-user, single-cluster system to a **production-ready, multi-tenant platform** with enterprise-grade security.
@@ -102,7 +104,7 @@ See **[QUICKSTART.md](../QUICKSTART.md)** for comprehensive instructions.
 
 After setup, use these credentials:
 - **Username**: `admin`
-- **Password**: `admin`
+- Password: set by `ADMIN_PASSWORD`, or printed once in the backend log
 
 ⚠️ **IMPORTANT**: Change this password immediately in production!
 
@@ -118,7 +120,7 @@ After setup, use these credentials:
 ## 🎯 How to Use
 
 ### 1. Login
-Navigate to http://localhost:5173 and login with admin/admin
+Navigate to http://localhost:5173 and the generated admin password
 
 ### 2. Add Your First Cluster
 

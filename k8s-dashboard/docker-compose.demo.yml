@@ -1,0 +1,14 @@
+# Sample data, no Kubernetes needed:
+#   docker compose -f docker-compose.demo.yml up --build
+name: k8s-dashboard-demo
+services:
+  backend:
+    build: ./backend
+    environment:
+      - DEMO_MODE=true
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - backend

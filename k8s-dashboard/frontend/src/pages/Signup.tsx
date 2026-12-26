@@ -27,8 +27,8 @@ export default function Signup() {
       setError('Passwords do not match')
       return
     }
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters long')
+    if (formData.password.length < 8) {
+      setError('Password must be at least 8 characters long')
       return
     }
 
@@ -152,10 +152,10 @@ export default function Signup() {
                   placeholder="Create a password"
                   required
                   disabled={isLoading}
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
-              <p className="mt-1.5 text-xs text-slate-500">Must be at least 6 characters</p>
+              <p className="mt-1.5 text-xs text-slate-500">Must be at least 8 characters</p>
             </div>
 
             {/* Confirm Password */}
@@ -177,7 +177,7 @@ export default function Signup() {
                   placeholder="Confirm your password"
                   required
                   disabled={isLoading}
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
             </div>

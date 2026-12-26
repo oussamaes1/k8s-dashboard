@@ -1,4 +1,7 @@
 # Multi-User, Multi-Cluster Kubernetes Dashboard
+
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 ## Complete Implementation Guide
 
 This document describes the comprehensive multi-user, multi-cluster architecture implemented for the Kubernetes Dashboard.
@@ -26,7 +29,7 @@ Frontend → Auth Middleware → User Context → Cluster Manager → Kubernetes
 
 #### 2. Security Layer (`app/utils/security.py`)
 - **Encryption**: Fernet symmetric encryption for kubeconfig and tokens
-- **Password Hashing**: SHA256 hashing for user passwords
+- **Password Hashing**: bcrypt
 - **Key Management**: Environment variable-based encryption keys
 
 #### 3. Cluster Management (`app/services/cluster_manager.py`)
@@ -236,7 +239,7 @@ npm run dev
 
 #### 1. Login
 - Navigate to `/login`
-- Use credentials (default: admin/admin)
+- Use credentials (the generated admin password
 
 #### 2. Add Your First Cluster
 

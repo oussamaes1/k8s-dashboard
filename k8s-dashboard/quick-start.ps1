@@ -135,8 +135,7 @@ Write-Host "3️⃣  Access the dashboard:" -ForegroundColor Cyan
 Write-Host "   http://localhost:5173" -ForegroundColor White
 Write-Host ""
 Write-Host "📝 Default Login:" -ForegroundColor Yellow
-Write-Host "   Admin: admin / admin" -ForegroundColor White
-Write-Host "   User:  user / user" -ForegroundColor White
+Write-Host "   Admin: admin (password is printed once in the backend log)" -ForegroundColor White
 Write-Host ""
 Write-Host "📚 Documentation:" -ForegroundColor Yellow
 Write-Host "   - Setup Guide: README_SETUP.md" -ForegroundColor White

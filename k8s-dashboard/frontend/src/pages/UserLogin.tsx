@@ -1,9 +1,11 @@
 import { useState, FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuthStore } from '../store'
+import { useAppConfig } from '../hooks'
 import { User, Lock, UserPlus, Monitor, Loader2 } from 'lucide-react'
 
 export default function UserLogin() {
+  const config = useAppConfig()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -122,6 +124,7 @@ export default function UserLogin() {
           </form>
 
           {/* Sign up link */}
+          {config?.allow_signup && (
           <div className="mt-5 text-center">
             <Link
               to="/signup"
@@ -131,16 +134,18 @@ export default function UserLogin() {
               Don&apos;t have an account? Sign up
             </Link>
           </div>
+          )}
 
-          {/* Demo credentials */}
+          {config?.demo_mode && (
           <div className="mt-6 pt-6 border-t border-slate-700/50">
-            <p className="text-xs font-semibold text-blue-300/70 mb-3">Demo User Credentials:</p>
+            <p className="text-xs font-semibold text-blue-300/70 mb-3">Demo login:</p>
             <div className="flex items-center justify-between bg-blue-500/10 border border-blue-500/20 px-4 py-2.5 rounded-xl">
-              <span className="text-sm text-blue-200 font-medium">user</span>
+              <span className="text-sm text-blue-200 font-medium">demo</span>
               <span className="text-sm text-blue-400/50 font-mono">/</span>
-              <span className="text-sm text-blue-200 font-medium">user</span>
+              <span className="text-sm text-blue-200 font-medium">demo</span>
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,16 +1,19 @@
 """
 Authentication Routes with Role-Based Access Control
 """
-from datetime import datetime, timedelta
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 import jwt
 
 from app.database import get_db, User
 from app.config import settings
+from app.utils.clock import now_iso, to_iso
 from app.utils.security import hash_password, verify_password
 
 router = APIRouter()
@@ -46,14 +49,14 @@ class UserResponse(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=72)
     email: Optional[str] = None
     role: str = "user"
 
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=72)
 
 
 class UserUpdate(BaseModel):
@@ -84,72 +87,92 @@ def get_password_hash(password: str) -> str:
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(minutes=15)
+        expire = datetime.now(timezone.utc) + timedelta(minutes=15)
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
 
-def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+) -> User:
+    """Return the signed-in user. Deleted and deactivated accounts lose access immediately."""
+    def unauthorized(detail: str) -> HTTPException:
+        return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+
+    if credentials is None:
+        raise unauthorized("Not authenticated")
     try:
-        if credentials is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated"
-            )
-        token = credentials.credentials
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials"
-            )
-        return username
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token has expired"
-        )
+        raise unauthorized("Token has expired")
     except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials"
-        )
-
-
-def get_current_user(username: str = Depends(verify_token), db: Session = Depends(get_db)):
-    """Get current authenticated user"""
-    user = db.query(User).filter(User.username == username).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
+        raise unauthorized("Could not validate credentials")
+    user = db.query(User).filter(User.username == payload.get("sub")).first()
+    if user is None or not user.is_active:
+        raise unauthorized("Account is not available")
     return user
 
 
-def verify_admin(username: str = Depends(verify_token), db: Session = Depends(get_db)):
-    """Verify user has admin role"""
-    user = db.query(User).filter(User.username == username).first()
-    if not user or user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required"
-        )
-    return username
+def verify_token(user: User = Depends(get_current_user)) -> str:
+    return user.username
+
+
+def verify_admin(user: User = Depends(get_current_user)) -> str:
+    if user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    return user.username
+
+
+def not_in_demo() -> None:
+    """The demo account is shared by every visitor, so it must not change accounts or clusters."""
+    if settings.DEMO_MODE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not available in demo mode")
+
+
+# Failed logins per (client, username), to slow down password guessing.
+LOGIN_LIMIT, LOGIN_WINDOW = 10, 300
+_failed_logins: dict = defaultdict(deque)
+
+
+def _recent_failures(key) -> deque:
+    if len(_failed_logins) > 10000:
+        _failed_logins.clear()
+    failures = _failed_logins[key]
+    while failures and failures[0] < time.monotonic() - LOGIN_WINDOW:
+        failures.popleft()
+    return failures
 
 
 # Authentication Endpoints
+@router.get("/config")
+def public_config():
+    """What the login screen needs to know before anyone signs in."""
+    return {
+        "demo_mode": settings.DEMO_MODE,
+        "allow_signup": settings.ALLOW_SIGNUP and not settings.DEMO_MODE,
+        "write_actions": settings.ENABLE_WRITE_ACTIONS or settings.DEMO_MODE,
+    }
+
+
 @router.post("/login", response_model=TokenResponse)
-async def login(request: LoginRequest, db: Session = Depends(get_db)):
+def login(request: LoginRequest, http_request: Request, db: Session = Depends(get_db)):
     """Authenticate user and return JWT token with role"""
+    client_host = http_request.client.host if http_request.client else ""
+    failures = _recent_failures((client_host, request.username))
+    if len(failures) >= LOGIN_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed logins. Try again in a few minutes.",
+        )
     # Query user from database
     user = db.query(User).filter(User.username == request.username).first()
     
     if not user or not verify_password(request.password, user.hashed_password):
+        failures.append(time.monotonic())
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password"
@@ -182,7 +205,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/verify")
-async def verify(username: str = Depends(verify_token), db: Session = Depends(get_db)):
+def verify(username: str = Depends(verify_token), db: Session = Depends(get_db)):
     """Verify token validity"""
     user = db.query(User).filter(User.username == username).first()
     if not user:
@@ -195,13 +218,13 @@ async def verify(username: str = Depends(verify_token), db: Session = Depends(ge
 
 
 @router.post("/logout")
-async def logout(username: str = Depends(verify_token)):
+def logout(username: str = Depends(verify_token)):
     """Logout user (client-side token removal)"""
     return {"message": "Successfully logged out"}
 
 
-@router.post("/change-password")
-async def change_password(
+@router.post("/change-password", dependencies=[Depends(not_in_demo)])
+def change_password(
     request: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -212,11 +235,6 @@ async def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
-    if len(request.new_password) < 6:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be at least 6 characters",
-        )
     current_user.hashed_password = hash_password(request.new_password)
     db.commit()
     return {"message": "Password changed successfully"}
@@ -224,7 +242,7 @@ async def change_password(
 
 # User Management Endpoints (Admin Only)
 @router.get("/users", response_model=List[UserResponse])
-async def get_users(username: str = Depends(verify_admin), db: Session = Depends(get_db)):
+def get_users(username: str = Depends(verify_admin), db: Session = Depends(get_db)):
     """Get all users (Admin only)"""
     users = db.query(User).all()
     return [
@@ -233,15 +251,20 @@ async def get_users(username: str = Depends(verify_admin), db: Session = Depends
             email=user.email,
             role=user.role,
             is_active=user.is_active,
-            created_at=user.created_at.isoformat() if user.created_at else None
+            created_at=to_iso(user.created_at)
         )
         for user in users
     ]
 
 
 @router.post("/signup", response_model=UserResponse)
-async def signup(user: UserCreate, db: Session = Depends(get_db)):
-    """Public user registration - creates regular users"""
+def signup(user: UserCreate, db: Session = Depends(get_db)):
+    """Public user registration - creates regular users. Off unless ALLOW_SIGNUP=true."""
+    if not settings.ALLOW_SIGNUP or settings.DEMO_MODE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sign-up is disabled. Ask an administrator to create your account.",
+        )
     # Check if username exists
     existing_user = db.query(User).filter(User.username == user.username).first()
     if existing_user:
@@ -277,12 +300,12 @@ async def signup(user: UserCreate, db: Session = Depends(get_db)):
         email=new_user.email,
         role=new_user.role,
         is_active=new_user.is_active,
-        created_at=new_user.created_at.isoformat() if new_user.created_at else None
+        created_at=to_iso(new_user.created_at)
     )
 
 
-@router.post("/register", response_model=UserResponse)
-async def create_user(user: UserCreate, admin_username: str = Depends(verify_admin), db: Session = Depends(get_db)):
+@router.post("/register", response_model=UserResponse, dependencies=[Depends(not_in_demo)])
+def create_user(user: UserCreate, admin_username: str = Depends(verify_admin), db: Session = Depends(get_db)):
     """Create new user (Admin only) - can create admin or regular users"""
     # Check if username exists
     existing_user = db.query(User).filter(User.username == user.username).first()
@@ -292,6 +315,9 @@ async def create_user(user: UserCreate, admin_username: str = Depends(verify_adm
             detail="Username already exists"
         )
     
+    if user.email and db.query(User).filter(User.email == user.email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+
     if user.role not in ["admin", "user"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -316,12 +342,12 @@ async def create_user(user: UserCreate, admin_username: str = Depends(verify_adm
         email=new_user.email,
         role=new_user.role,
         is_active=new_user.is_active,
-        created_at=new_user.created_at.isoformat() if new_user.created_at else None
+        created_at=to_iso(new_user.created_at)
     )
 
 
-@router.put("/users/{target_username}", response_model=UserResponse)
-async def update_user(
+@router.put("/users/{target_username}", response_model=UserResponse, dependencies=[Depends(not_in_demo)])
+def update_user(
     target_username: str,
     user_update: UserUpdate,
     admin_username: str = Depends(verify_admin),
@@ -332,7 +358,12 @@ async def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    if target_username == admin_username and (user_update.role == "user" or user_update.is_active is False):
+        raise HTTPException(status_code=400, detail="You cannot remove your own admin access")
     if user_update.email:
+        taken = db.query(User).filter(User.email == user_update.email, User.id != user.id).first()
+        if taken:
+            raise HTTPException(status_code=400, detail="Email already registered")
         user.email = user_update.email
     if user_update.role and user_update.role in ["admin", "user"]:
         user.role = user_update.role
@@ -347,12 +378,12 @@ async def update_user(
         email=user.email,
         role=user.role,
         is_active=user.is_active,
-        created_at=user.created_at.isoformat() if user.created_at else None
+        created_at=to_iso(user.created_at)
     )
 
 
-@router.delete("/users/{target_username}")
-async def delete_user(target_username: str, admin_username: str = Depends(verify_admin), db: Session = Depends(get_db)):
+@router.delete("/users/{target_username}", dependencies=[Depends(not_in_demo)])
+def delete_user(target_username: str, admin_username: str = Depends(verify_admin), db: Session = Depends(get_db)):
     """Delete user (Admin only)"""
     user = db.query(User).filter(User.username == target_username).first()
     if not user:
@@ -370,7 +401,7 @@ async def delete_user(target_username: str, admin_username: str = Depends(verify
 
 
 @router.get("/stats", response_model=StatsResponse)
-async def get_stats(username: str = Depends(verify_admin), db: Session = Depends(get_db)):
+def get_stats(username: str = Depends(verify_admin), db: Session = Depends(get_db)):
     """Get user statistics (Admin only)"""
     total = db.query(User).count()
     active = db.query(User).filter(User.is_active == True).count()
@@ -387,7 +418,7 @@ async def get_stats(username: str = Depends(verify_admin), db: Session = Depends
 
 # User-specific Endpoints
 @router.get("/user-stats", response_model=UserStats)
-async def get_user_stats(username: str = Depends(verify_token), db: Session = Depends(get_db)):
+def get_user_stats(username: str = Depends(verify_token), db: Session = Depends(get_db)):
     """Get current user's statistics from real database"""
     from app.database import AuditLog, Cluster
 
@@ -399,12 +430,12 @@ async def get_user_stats(username: str = Depends(verify_token), db: Session = De
         pods_viewed=audit_count,
         nodes_viewed=cluster_count,
         alerts_count=0,
-        last_login=user.updated_at.isoformat() if user and user.updated_at else datetime.utcnow().isoformat()
+        last_login=to_iso(user.updated_at) if user and user.updated_at else now_iso()
     )
 
 
 @router.get("/recent-activity")
-async def get_recent_activity(username: str = Depends(verify_token), db: Session = Depends(get_db)):
+def get_recent_activity(username: str = Depends(verify_token), db: Session = Depends(get_db)):
     """Get user's recent activity from audit logs"""
     from app.database import AuditLog
 
@@ -423,7 +454,7 @@ async def get_recent_activity(username: str = Depends(verify_token), db: Session
     return [
         {
             "action": f"{log.action} {log.resource_type or ''} {log.resource_name or ''}".strip(),
-            "timestamp": log.timestamp.isoformat() if log.timestamp else "",
+            "timestamp": to_iso(log.timestamp) or "",
         }
         for log in logs
     ]

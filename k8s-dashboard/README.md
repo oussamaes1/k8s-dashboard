@@ -1,4 +1,7 @@
 # Kubernetes Cluster Monitoring Dashboard
+
+> **Updated:** there are no default passwords any more. See the [main README](../README.md) for setup and login.
+
 ## A Decision-Support Prototype for Cluster Observability
 
 A web-based monitoring prototype designed to assist human operators in observing and analyzing Kubernetes cluster behavior through data aggregation, visualization, and unsupervised anomaly scoring.
@@ -233,7 +236,7 @@ docker-compose up --build
 - API Documentation: http://localhost:8000/docs
 
 **Demo Credentials:**
-- Admin: `admin` / `admin`
+- Admin: `admin`, password printed once in the backend log
 - User: `user` / `user`
 
 ### Development Setup

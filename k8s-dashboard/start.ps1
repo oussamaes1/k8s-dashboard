@@ -16,6 +16,6 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot
 Write-Host "`n✓ Dashboard starting..." -ForegroundColor Green
 Write-Host "  Backend:  http://localhost:8000" -ForegroundColor White
 Write-Host "  Frontend: http://localhost:3000" -ForegroundColor White
-Write-Host "  Credentials: admin/admin or user/user" -ForegroundColor White
+Write-Host "  User: admin (password is printed once in the backend log)" -ForegroundColor White
 Write-Host "`nPress any key to exit this window..."
 $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")

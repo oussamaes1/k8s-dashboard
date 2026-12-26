@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { clusterApi, alertsApi } from '../services/api'
+import { age } from '../hooks'
 
 import { AlertTriangle, Activity, TrendingUp, RefreshCw, CheckCircle, X, ChevronDown, ChevronUp, Clock, Zap, AlertCircle, Server, Cpu, ArrowRight, Sparkles } from 'lucide-react'
 import { useState } from 'react'
@@ -80,7 +81,7 @@ export default function RootCauseAnalysis() {
     {
       label: 'Anomalies',
       value: anomalies.length,
-      subtitle: 'Detected by AI',
+      subtitle: 'In current metrics',
       icon: Zap,
       gradient: 'from-red-500/20 to-orange-500/10',
       borderColor: 'border-red-500/30',
@@ -133,7 +134,7 @@ export default function RootCauseAnalysis() {
           </div>
           <div>
             <h1 className="text-3xl font-bold text-white tracking-tight">Root Cause Analysis</h1>
-            <p className="text-slate-400 mt-1">AI-powered anomaly detection and problem investigation</p>
+            <p className="text-slate-400 mt-1">Anomalies, warnings and events in one place, to help you find the cause</p>
           </div>
         </div>
         <button
@@ -196,7 +197,7 @@ export default function RootCauseAnalysis() {
               <div className="p-2 rounded-lg bg-red-500/20 border border-red-500/20">
                 <Zap className="w-5 h-5 text-red-400" />
               </div>
-              <h2 className="text-xl font-semibold text-white">AI-Detected Anomalies</h2>
+              <h2 className="text-xl font-semibold text-white">Detected Anomalies</h2>
               <span className="ml-auto px-3 py-1 bg-red-500/20 text-red-400 rounded-full text-sm font-medium border border-red-500/30">
                 {anomalies.length} detected
               </span>
@@ -335,7 +336,7 @@ export default function RootCauseAnalysis() {
                 </div>
                 <div className="flex items-center gap-2 mt-3 text-slate-500 text-xs">
                   <Clock size={12} />
-                  <span>{new Date(alert.created_at).toLocaleString()}</span>
+                  <span>{new Date(alert.triggered_at).toLocaleString()}</span>
                 </div>
               </div>
             ))}
@@ -372,7 +373,7 @@ export default function RootCauseAnalysis() {
                           <span className="text-white font-medium">{event.reason}</span>
                           <span className="text-slate-500 text-sm">• {event.namespace}</span>
                         </div>
-                        <span className="text-slate-500 text-xs whitespace-nowrap">{event.age}</span>
+                        <span className="text-slate-500 text-xs whitespace-nowrap">{age(event.last_seen)}</span>
                       </div>
                       <p className="text-slate-400 text-sm">{event.message}</p>
                     </div>

@@ -5,13 +5,19 @@ Multi-User, Multi-Cluster Support
 """
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.api.routes import cluster, metrics, logs, alerts, auth
-from app.services.anomaly_detector import AnomalyDetector
-from app.services.kubernetes_service import KubernetesService
+from app.api.routes import alerts, auth, cluster, clusters, logs, metrics, namespaces
+from app.services.demo_service import DemoKubernetesService
+from app.services.kubernetes_service import (
+    ClusterUnavailableError,
+    KubernetesService,
+    NamespaceForbiddenError,
+    WriteActionsDisabledError,
+)
 from app.middleware import UserContextMiddleware, ClusterIsolationMiddleware
 from app.database import init_db, SessionLocal, create_default_admin
 
@@ -22,67 +28,50 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Global services (for backward compatibility with demo mode)
-k8s_service: KubernetesService = None
-anomaly_detector: AnomalyDetector = None
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan events"""
-    global k8s_service, anomaly_detector
-    
     logger.info("Starting K8s Dashboard API...")
-    
-    # Initialize database
+    init_db()
+    db = SessionLocal()
     try:
-        init_db()
-        logger.info("Database initialized successfully")
-        
-        # Create default admin user
-        db = SessionLocal()
-        try:
-            create_default_admin(db)
-        finally:
-            db.close()
-            
-    except Exception as e:
-        logger.error(f"Database initialization failed: {e}")
-    
-    # Initialize global Kubernetes service (for demo/fallback)
-    k8s_service = KubernetesService(
-        in_cluster=settings.K8S_IN_CLUSTER,
-        config_path=settings.K8S_CONFIG_PATH
-    )
-    
-    # Initialize Anomaly Detector
-    anomaly_detector = AnomalyDetector(
-        contamination=settings.ANOMALY_CONTAMINATION,
-        n_estimators=settings.ANOMALY_N_ESTIMATORS
-    )
-    
-    # Store in app state
-    app.state.k8s_service = k8s_service
-    app.state.anomaly_detector = anomaly_detector
-    
-    logger.info("K8s Dashboard API started successfully")
-    
+        create_default_admin(db)
+    finally:
+        db.close()
+
+    if settings.DEMO_MODE:
+        logger.warning("DEMO MODE: showing sample data. Sign in with demo / demo.")
+        app.state.k8s_service = DemoKubernetesService()
+    else:
+        app.state.k8s_service = KubernetesService(
+            in_cluster=settings.K8S_IN_CLUSTER, config_path=settings.K8S_CONFIG_PATH
+        )
     yield
-    
-    # Cleanup
-    logger.info("Shutting down K8s Dashboard API...")
 
 
 # Create FastAPI application with redirect_slashes=False to prevent Authorization header loss
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    description="A smart, web-based dashboard for Kubernetes cluster monitoring and management with AI-powered anomaly detection",
+    description="A small Kubernetes dashboard with anomaly detection",
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
     redirect_slashes=False
 )
+
+
+@app.exception_handler(ClusterUnavailableError)
+async def cluster_unavailable(_: Request, exc: ClusterUnavailableError):
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+@app.exception_handler(NamespaceForbiddenError)
+@app.exception_handler(WriteActionsDisabledError)
+async def action_forbidden(_: Request, exc: Exception):
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
 
 # Configure CORS
 app.add_middleware(
@@ -104,8 +93,6 @@ app.include_router(
     tags=["Authentication"]
 )
 
-# Multi-cluster management routes
-from app.api.routes import clusters
 app.include_router(
     clusters.router,
     prefix=f"{settings.API_V1_PREFIX}/clusters",
@@ -132,8 +119,6 @@ app.include_router(
     tags=["Alerts"]
 )
 
-# Import and include namespaces router
-from app.api.routes import namespaces
 app.include_router(
     namespaces.router,
     prefix=f"{settings.API_V1_PREFIX}/namespaces",
@@ -153,10 +138,10 @@ async def root():
 
 
 @app.get("/health", tags=["Health"])
-async def health_check():
+async def health_check(request: Request):
     """Health check endpoint"""
     return {
         "status": "healthy",
-        "kubernetes_connected": k8s_service.is_connected() if k8s_service else False,
-        "anomaly_detector_ready": anomaly_detector.is_ready() if anomaly_detector else False
+        "demo_mode": settings.DEMO_MODE,
+        "kubernetes_connected": request.app.state.k8s_service.is_connected(),
     }
