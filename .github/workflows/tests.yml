@@ -23,3 +23,38 @@ jobs:
         with: { node-version: "22" }
       - run: npm ci
       - run: npm run build
+  docker:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: k8s-dashboard } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the demo
+        run: docker compose -f docker-compose.demo.yml up --build -d
+      - name: Open the page, sign in and read sample data
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:3000/api/v1/auth/config && break
+            sleep 2
+          done
+          curl -fsS http://localhost:3000/ | grep -q '<div id="root">'
+          token=$(curl -fsS http://localhost:3000/api/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"demo","password":"demo"}' | jq -er .access_token)
+          curl -fsS http://localhost:3000/api/v1/cluster/health -H "Authorization: Bearer $token" | jq -e '.demo_mode == true'
+      - name: Start the normal version without a cluster
+        run: |
+          docker compose -f docker-compose.demo.yml down
+          mkdir -p ~/.kube
+          ADMIN_PASSWORD=ci-only-password docker compose up --build -d
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:3000/api/v1/auth/config && break
+            sleep 2
+          done
+          curl -fsS http://localhost:3000/api/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"ci-only-password"}' | jq -e '.access_token | length > 0'
+      - name: Logs if something failed
+        if: failure()
+        run: |
+          docker compose -f docker-compose.demo.yml logs
+          docker compose logs
